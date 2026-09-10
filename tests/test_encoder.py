@@ -8,6 +8,7 @@ import torch
 
 from knee_mri.encoder import (
     find_dinov2_directory,
+    load_frozen_dinov2,
     make_encode_batch,
     require_supported_gpu,
 )
@@ -60,6 +61,46 @@ def test_a_supported_gpu_returns_its_capability(monkeypatch):
     monkeypatch.setattr(torch.cuda, "get_arch_list", lambda: ["sm_70", "sm_75"])
 
     assert require_supported_gpu() == (7, 5)
+
+
+class _TrainableStub(torch.nn.Module):
+    """A minimal module standing in for `AutoModel.from_pretrained`'s return.
+
+    Carries a parameter with `requires_grad=True`, matching how a freshly
+    constructed HuggingFace model actually arrives (trainable by default).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.zeros(2, 2), requires_grad=True)
+
+
+def test_load_frozen_dinov2_freezes_every_parameter_and_sets_eval_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Guards the one property `load_frozen_dinov2` exists to provide.
+
+    Freezing moved here during a refactor that pulled it out of the
+    notebooks and into `src/`, but no test followed it: the old notebook
+    test grepped for the literal `"requires_grad_(False)"` string, which no
+    longer appears in notebook source now that it lives in this function,
+    and `study_features._require_frozen` only inspects objects with a
+    `.parameters` attribute -- not the plain `encode_batch` closure that
+    actually flows downstream. Without this test, a trainable encoder
+    (e.g. a HuggingFace upgrade that changes a default, or a slip in this
+    function) would pass every other test while silently changing every
+    downstream result, since the project's design assumes a frozen encoder.
+    """
+    stub = _TrainableStub()
+    assert any(parameter.requires_grad for parameter in stub.parameters())
+    monkeypatch.setattr(
+        "transformers.AutoModel.from_pretrained", lambda *args, **kwargs: stub
+    )
+
+    model = load_frozen_dinov2(tmp_path, torch.device("cpu"))
+
+    assert all(not parameter.requires_grad for parameter in model.parameters())
+    assert model.training is False
 
 
 class _StubModel:
