@@ -879,3 +879,24 @@ def test_weak_label_notebook_scores_per_label_with_the_panel_metric() -> None:
 
     assert "macro_auc(y[[" not in code
     assert "per_label_auc(y, weak_probabilities)" in code
+
+
+def test_no_notebook_defines_its_own_extraction_pipeline() -> None:
+    """One definition, in src/, under test. Three notebook copies were
+    identical with nothing enforcing it, which is how two earlier defects
+    reached a kernel.
+    """
+    for path in NOTEBOOK_PATHS:
+        code = _code_source(_load_json(path))
+        assert "def build_features_for" not in code, path
+
+
+def test_image_notebooks_share_the_extraction_module() -> None:
+    for path in (
+        "notebooks/05_image_baseline.ipynb",
+        "notebooks/06_maxpool_submission.ipynb",
+        "notebooks/07_weak_label_training.ipynb",
+    ):
+        code = _code_source(_load_json(path))
+        assert "build_study_vectors(" in code, path
+        assert "ExtractionTelemetry(" in code, path
