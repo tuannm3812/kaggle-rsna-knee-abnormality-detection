@@ -699,9 +699,14 @@ def test_image_baseline_notebook_uses_the_vendored_processor_statistics() -> Non
 
 
 def test_image_baseline_notebook_asserts_the_encoder_is_frozen() -> None:
+    """The freeze itself (`requires_grad_(False)`) now lives in, and is
+    exercised by, `knee_mri.encoder.load_frozen_dinov2`; the notebook's own
+    obligation is to call that loader and to keep reporting the trainable
+    parameter count it guarantees is zero.
+    """
     code = _code_source(_load_json("notebooks/05_image_baseline.ipynb"))
 
-    assert "requires_grad_(False)" in code
+    assert "load_frozen_dinov2(" in code
     assert "Encoder trainable parameters" in code
 
 
@@ -900,3 +905,27 @@ def test_image_notebooks_share_the_extraction_module() -> None:
         code = _code_source(_load_json(path))
         assert "build_study_vectors(" in code, path
         assert "ExtractionTelemetry(" in code, path
+
+
+def test_the_three_image_notebooks_share_one_bootstrap_cell() -> None:
+    """The wheel-verify-and-install cell cannot move into src/ -- it is what
+    makes src/ importable. It therefore stays duplicated, and this converts
+    silent drift between the copies into a failing gate.
+    """
+    bootstraps = {}
+    for path in (
+        "notebooks/05_image_baseline.ipynb",
+        "notebooks/06_maxpool_submission.ipynb",
+        "notebooks/07_weak_label_training.ipynb",
+    ):
+        notebook = _load_json(path)
+        cell = next(
+            "".join(c["source"])
+            for c in notebook["cells"]
+            if c["cell_type"] == "code" and "IS_KAGGLE" in "".join(c["source"])
+        )
+        bootstraps[path] = cell
+
+    reference = bootstraps["notebooks/05_image_baseline.ipynb"]
+    for path, cell in bootstraps.items():
+        assert cell == reference, f"{path} bootstrap has drifted from notebook 05's"
