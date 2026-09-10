@@ -48,6 +48,11 @@ from knee_mri.laterality import StudyLaterality, canonicalize_study
 # Frozen by sections 8 and 46's aggregation contract.
 PLANES = ("Sagittal", "Coronal", "Axial")
 EMBEDDING_DIM = 384
+# The encoder used by the image baseline returns the CLS token and the mean of
+# the patch tokens side by side, from one forward pass. Kept beside
+# EMBEDDING_DIM because it is derived from it; `encoder.py` imports it rather
+# than redefining the relationship.
+WIDE_EMBEDDING_DIM = 2 * EMBEDDING_DIM
 STUDY_VECTOR_DIM = EMBEDDING_DIM + len(PLANES) + 1
 
 # Fallback statistics are deliberately absent: section 6 step 7 forbids

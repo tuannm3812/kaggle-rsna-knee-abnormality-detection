@@ -17,6 +17,9 @@ env/
 *.npy
 *.npz
 *.dcm
+# Exception: committed golden characterization fixtures, not model weights
+# or prediction arrays.
+!tests/fixtures/extraction_golden.npy
 
 .env
 kaggle.json
