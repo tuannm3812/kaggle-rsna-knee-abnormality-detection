@@ -8,6 +8,8 @@ from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 
 from knee_mri.dataset import (
     PlaneSelection,
+    fluid_fat_suppression_agreement,
+    plane_series_counts,
     prepare_modeling_inputs,
     rank_candidate_series,
     select_primary_series,
@@ -589,3 +591,39 @@ def test_validated_plane_candidates_is_empty_for_a_missing_plane(tmp_path: Path)
     )
 
     assert validated_plane_candidates(series_df, series_root, "study-1", "Axial") == []
+
+
+# -- fluid_fat_suppression_agreement / plane_series_counts --
+
+
+def test_fluid_fat_suppression_agreement_counts_all_combinations():
+    series_df = pd.DataFrame(
+        {
+            "Fluid_Sensitive": [1, 1, 0, 0],
+            "Fat_Suppression": [1, 0, 1, 0],
+        }
+    )
+    result = fluid_fat_suppression_agreement(series_df)
+    assert result == {
+        "total": 4,
+        "agree": 2,
+        "agreement_rate": 0.5,
+        "fluid1_fat1": 1,
+        "fluid1_fat0": 1,
+        "fluid0_fat1": 1,
+        "fluid0_fat0": 1,
+    }
+
+
+def test_plane_series_counts_pivots_per_study():
+    series_df = pd.DataFrame(
+        {
+            "StudyInstanceUID": ["s1", "s1", "s2"],
+            "Anatomical_Plane": ["Sagittal", "Coronal", "Sagittal"],
+        }
+    )
+    counts = plane_series_counts(series_df)
+    assert counts.loc["s1", "Sagittal"] == 1
+    assert counts.loc["s1", "Coronal"] == 1
+    assert counts.loc["s2", "Sagittal"] == 1
+    assert counts.loc["s2", "Coronal"] == 0

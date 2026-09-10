@@ -39,8 +39,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+import pydicom
 
-from knee_mri.series_audit import patient_lr_axis_metrics
+from knee_mri.geometry import patient_lr_axis_metrics
 
 # Minimum |patient-X| component the selected axis must have, strictly greater.
 #
@@ -284,4 +285,143 @@ def canonicalize_study(
             for name, (volume, orientation) in planes.items()
         },
         laterality_reliable=True,
+    )
+
+
+def laterality_from_geometry(
+    image_position_patient: Sequence[float],
+    image_orientation_patient: Sequence[float],
+    rows: int,
+    columns: int,
+    pixel_spacing: Sequence[float],
+    dead_zone_mm: float = 20.0,
+) -> str | None:
+    """Infer scanned-knee laterality from DICOM geometry tags.
+
+    Computes the image's physical center in patient (LPS) coordinates per
+    the standard DICOM pixel-to-patient mapping and reads its sign along the
+    patient's left-right axis (positive x is patient left in LPS).
+
+    Args:
+        image_position_patient: `ImagePositionPatient`, the (x, y, z) of the
+            first pixel's center, in mm.
+        image_orientation_patient: `ImageOrientationPatient`'s six direction
+            cosines (row direction, then column direction).
+        rows: `Rows`, the slice's pixel height.
+        columns: `Columns`, the slice's pixel width.
+        pixel_spacing: `PixelSpacing`, (row spacing, column spacing) in mm.
+        dead_zone_mm: Minimum |x| to call a side; smaller values are
+            reported as unresolved (near the body midline).
+
+    Returns:
+        `"L"`, `"R"`, or `None` if the center falls within the dead zone.
+    """
+    ipp = np.asarray(image_position_patient, dtype=float)
+    iop = np.asarray(image_orientation_patient, dtype=float)
+    row_direction, column_direction = iop[:3], iop[3:]
+    row_spacing, column_spacing = (float(value) for value in pixel_spacing)
+    # DICOM's pixel-to-patient mapping indexes pixel centers from 0, so the
+    # image's center pixel index is (columns - 1) / 2 and (rows - 1) / 2, not
+    # columns / 2 and rows / 2.
+    center = (
+        ipp
+        + ((columns - 1) / 2) * column_spacing * row_direction
+        + ((rows - 1) / 2) * row_spacing * column_direction
+    )
+    x = center[0]
+    if x > dead_zone_mm:
+        return "L"
+    if x < -dead_zone_mm:
+        return "R"
+    return None
+
+
+_VALID_LATERALITY_VALUES = frozenset({"L", "R"})
+
+# `Laterality` (0020,0060) is the general DICOM laterality tag; the newer,
+# more specific `ImageLaterality` (0020,0062) is checked as a fallback when
+# `Laterality` is absent or invalid on a given slice.
+_LATERALITY_TAGS = ("Laterality", "ImageLaterality")
+
+
+def _normalize_laterality(raw: object) -> str | None:
+    """Validate a raw DICOM laterality value, rejecting anything but L/R."""
+    if raw is None:
+        return None
+    value = str(raw).strip().upper()
+    return value if value in _VALID_LATERALITY_VALUES else None
+
+
+def _slice_laterality_values(dataset: pydicom.Dataset) -> dict[str, str]:
+    """Every present, valid laterality-family value on one slice, by tag name."""
+    values = {}
+    for tag_name in _LATERALITY_TAGS:
+        if tag_name in dataset:
+            normalized = _normalize_laterality(getattr(dataset, tag_name))
+            if normalized is not None:
+                values[tag_name] = normalized
+    return values
+
+
+def _slice_laterality_tag(dataset: pydicom.Dataset) -> str | None:
+    """A single slice's validated laterality call, preferring `Laterality`.
+
+    Does not by itself reveal a `Laterality`/`ImageLaterality` disagreement
+    when both are valid -- see `_slice_laterality_cross_tag_conflict`.
+    """
+    values = _slice_laterality_values(dataset)
+    for tag_name in _LATERALITY_TAGS:
+        if tag_name in values:
+            return values[tag_name]
+    return None
+
+
+def _slice_laterality_cross_tag_conflict(dataset: pydicom.Dataset) -> bool:
+    """Whether `Laterality` and `ImageLaterality` are both valid and disagree."""
+    values = _slice_laterality_values(dataset)
+    return len(set(values.values())) > 1
+
+
+@dataclass(frozen=True)
+class GroupLateralityAgreement:
+    """Aggregate laterality-call agreement across a group of series.
+
+    Intended for an ephemeral, in-memory grouping (e.g. every series in one
+    study, or just its up-to-three plane-representative series) -- callers
+    are responsible for never persisting the identifiers used to form the
+    group alongside this result.
+
+    Attributes:
+        total: Number of series in the group.
+        resolved: Number of series with a non-`None` call.
+        consistent: Whether every resolved call agrees (trivially `True` if
+            none are resolved).
+        consensus_call: The shared call if `consistent` and at least one
+            series resolved, else `None`.
+    """
+
+    total: int
+    resolved: int
+    consistent: bool
+    consensus_call: str | None
+
+
+def aggregate_group_laterality(resolved_calls: Sequence[str | None]) -> GroupLateralityAgreement:
+    """Summarize agreement across a group's per-series `laterality_resolved_call`s.
+
+    Args:
+        resolved_calls: One `SeriesAudit.laterality_resolved_call` per series
+            in the group (`None` where unresolved).
+
+    Returns:
+        The computed `GroupLateralityAgreement`.
+    """
+    present = [call for call in resolved_calls if call is not None]
+    distinct = set(present)
+    consistent = len(distinct) <= 1
+    return GroupLateralityAgreement(
+        total=len(resolved_calls),
+        resolved=len(present),
+        consistent=consistent,
+        consensus_call=present[0] if consistent and present else None,
     )

@@ -36,8 +36,8 @@ from pathlib import Path
 import numpy as np
 import pydicom
 
+from knee_mri.geometry import central_band_indices
 from knee_mri.intensity import InsufficientVariationError, normalize_slice
-from knee_mri.series_audit import central_band_indices
 
 # Frozen by section 4.
 SLICE_SAMPLE_SIZE = 5

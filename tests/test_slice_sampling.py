@@ -268,7 +268,7 @@ def test_a_denser_sample_stays_inside_the_same_central_band(tmp_path):
     If a larger sample also reached further toward the periphery, a measured
     difference could not be attributed to density rather than extent.
     """
-    from knee_mri.series_audit import central_band_indices
+    from knee_mri.geometry import central_band_indices
 
     slice_count = 200
     sparse = central_band_indices(slice_count, SLICE_SAMPLE_SIZE)
@@ -286,7 +286,7 @@ def test_the_minimum_decoded_rule_does_not_scale_with_sample_size(tmp_path):
     drop planes the baseline kept, changing which studies contribute rather
     than only how densely each is sampled.
     """
-    from knee_mri.series_audit import central_band_indices
+    from knee_mri.geometry import central_band_indices
 
     good = _series(tmp_path, "good", 30)
     mixed = _series(tmp_path, "corrupt", 30, corrupt=True)

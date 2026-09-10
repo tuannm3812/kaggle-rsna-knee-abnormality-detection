@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from knee_mri.labels import LABEL_COLUMNS
-from knee_mri.series_audit import validate_and_order_series
+from knee_mri.ordering import validate_and_order_series
 from knee_mri.validation import validate_labeled_studies
 
 
@@ -162,7 +162,7 @@ def select_validated_series(
     """Rank `plane`'s candidates and return the first that validates.
 
     Tries each of `rank_candidate_series`'s candidates in order, validating
-    each with `series_audit.validate_and_order_series`, and returns the
+    each with `ordering.validate_and_order_series`, and returns the
     first usable one. If no candidate validates (or none exist), returns a
     `PlaneSelection` with `series_instance_uid=None` -- the missing-plane
     case, to be excluded from the study embedding with its presence flag
@@ -353,3 +353,43 @@ def _validate_identifiers(frame: pd.DataFrame, frame_name: str) -> None:
         raise ValueError(f"{frame_name} has null StudyInstanceUID values")
     if identifiers.duplicated().any():
         raise ValueError(f"{frame_name} has duplicate StudyInstanceUID values")
+
+
+def fluid_fat_suppression_agreement(series_df: pd.DataFrame) -> dict[str, float | int]:
+    """Cross-tabulate `Fluid_Sensitive` against `Fat_Suppression`.
+
+    Args:
+        series_df: A `train_series.csv`/`test_series.csv`-shaped frame.
+
+    Returns:
+        A dict with `total`, `agree`, `agreement_rate`, and counts for each
+        of the four (fluid, fat_suppression) combinations.
+    """
+    fluid = series_df["Fluid_Sensitive"]
+    fat = series_df["Fat_Suppression"]
+    total = len(series_df)
+    agree = int((fluid == fat).sum())
+    return {
+        "total": total,
+        "agree": agree,
+        "agreement_rate": agree / total if total else float("nan"),
+        "fluid1_fat1": int(((fluid == 1) & (fat == 1)).sum()),
+        "fluid1_fat0": int(((fluid == 1) & (fat == 0)).sum()),
+        "fluid0_fat1": int(((fluid == 0) & (fat == 1)).sum()),
+        "fluid0_fat0": int(((fluid == 0) & (fat == 0)).sum()),
+    }
+
+
+def plane_series_counts(series_df: pd.DataFrame) -> pd.DataFrame:
+    """Per-study series counts by `Anatomical_Plane`.
+
+    Args:
+        series_df: A `train_series.csv`/`test_series.csv`-shaped frame.
+
+    Returns:
+        A study-indexed frame with one column per observed plane, counting
+        that study's series in each plane (0 where absent).
+    """
+    return (
+        series_df.groupby(["StudyInstanceUID", "Anatomical_Plane"]).size().unstack(fill_value=0)
+    )

@@ -8,10 +8,13 @@ import pytest
 from knee_mri.laterality import (
     DOMINANCE_GATE,
     AlreadyCanonicalizedError,
+    GroupLateralityAgreement,
     SeriesLateralityEvidence,
+    aggregate_group_laterality,
     canonicalization_axis,
     canonicalize_study,
     canonicalize_volume,
+    laterality_from_geometry,
     study_laterality,
 )
 
@@ -253,3 +256,96 @@ def test_an_unreliable_study_call_transforms_nothing():
 
     assert result.laterality_reliable is False
     assert np.array_equal(result.planes["Sagittal"], volume)
+
+
+# -- laterality_from_geometry --
+
+
+def test_laterality_from_geometry_calls_left_and_right():
+    orientation = [1, 0, 0, 0, 1, 0]
+    left = laterality_from_geometry(
+        image_position_patient=[30, 0, 0],
+        image_orientation_patient=orientation,
+        rows=4,
+        columns=4,
+        pixel_spacing=(1.0, 1.0),
+    )
+    right = laterality_from_geometry(
+        image_position_patient=[-30, 0, 0],
+        image_orientation_patient=orientation,
+        rows=4,
+        columns=4,
+        pixel_spacing=(1.0, 1.0),
+    )
+    assert left == "L"
+    assert right == "R"
+
+
+def test_laterality_from_geometry_unresolved_within_dead_zone():
+    result = laterality_from_geometry(
+        image_position_patient=[-1, 0, 0],
+        image_orientation_patient=[1, 0, 0, 0, 1, 0],
+        rows=4,
+        columns=4,
+        pixel_spacing=(1.0, 1.0),
+    )
+    assert result is None
+
+
+def test_laterality_from_geometry_pins_row_column_axis_convention():
+    # Every other fixture in this suite is 4x4 with PixelSpacing (1.0, 1.0),
+    # which makes the two possible row/column pairings algebraically
+    # identical -- so none of them can detect a swapped convention. This case
+    # is deliberately anisotropic in BOTH dimensions and spacing so the
+    # pairing is observable.
+    #
+    # DICOM's pixel-to-patient mapping pairs the row direction cosine with the
+    # COLUMN index and PixelSpacing[1], and the column direction cosine with
+    # the ROW index and PixelSpacing[0]. Here the column direction has no
+    # x-component, so only the row-direction term moves the centre:
+    #   correct:  -40 + ((128 - 1) / 2) * 0.25 = -24.125  -> "R"
+    #   swapped:  -40 + ((512 - 1) / 2) * 1.00 = +215.5   -> "L"
+    result = laterality_from_geometry(
+        image_position_patient=[-40.0, 0.0, 0.0],
+        image_orientation_patient=[1, 0, 0, 0, 0, -1],
+        rows=512,
+        columns=128,
+        pixel_spacing=(1.0, 0.25),
+    )
+    assert result == "R"
+
+
+# -- aggregate_group_laterality --
+
+
+def test_aggregate_group_laterality_consistent_group():
+    result = aggregate_group_laterality(["L", "L", "L"])
+
+    assert result == GroupLateralityAgreement(
+        total=3, resolved=3, consistent=True, consensus_call="L"
+    )
+
+
+def test_aggregate_group_laterality_flags_disagreement():
+    result = aggregate_group_laterality(["L", "R", "L"])
+
+    assert result.consistent is False
+    assert result.consensus_call is None
+    assert result.resolved == 3
+
+
+def test_aggregate_group_laterality_ignores_unresolved_series():
+    result = aggregate_group_laterality(["L", None, "L", None])
+
+    assert result.total == 4
+    assert result.resolved == 2
+    assert result.consistent is True
+    assert result.consensus_call == "L"
+
+
+def test_aggregate_group_laterality_all_unresolved():
+    result = aggregate_group_laterality([None, None])
+
+    assert result == GroupLateralityAgreement(
+        total=2, resolved=0, consistent=True, consensus_call=None
+    )
